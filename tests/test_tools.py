@@ -14,6 +14,15 @@ from miro_mcp.config import Settings
 from miro_mcp.server import create_mcp_server
 
 EXPECTED_REQUIRED = {
+    "miro_get_frame": {"board_id", "item_id"},
+    "miro_get_text": {"board_id", "item_id"},
+    "miro_get_sticky_note": {"board_id", "item_id"},
+    "miro_get_shape": {"board_id", "item_id"},
+    "miro_get_image": {"board_id", "item_id"},
+    "miro_get_embed": {"board_id", "item_id"},
+    "miro_get_document": {"board_id", "item_id"},
+    "miro_get_card": {"board_id", "item_id"},
+    "miro_get_app_card": {"board_id", "item_id"},
     "miro_list_boards": set(),
     "miro_get_board": {"board_id"},
     "miro_create_board": {"name"},
@@ -27,6 +36,15 @@ EXPECTED_REQUIRED = {
 }
 
 READ_ONLY_TOOLS = {
+    "miro_get_frame",
+    "miro_get_text",
+    "miro_get_sticky_note",
+    "miro_get_shape",
+    "miro_get_image",
+    "miro_get_embed",
+    "miro_get_document",
+    "miro_get_card",
+    "miro_get_app_card",
     "miro_list_boards",
     "miro_get_board",
     "miro_list_board_items",
@@ -46,7 +64,7 @@ async def test_tools_list_snapshot():
     tools = await mcp.list_tools()
     names = {t.name for t in tools}
     assert names == set(EXPECTED_REQUIRED), f"unexpected tool set: {names}"
-    assert len(names) == 10
+    assert len(names) == 19
 
     by_name = {t.name: t for t in tools}
     for name, expected_required in EXPECTED_REQUIRED.items():
