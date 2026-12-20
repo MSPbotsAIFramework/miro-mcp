@@ -75,7 +75,7 @@ def register(mcp: FastMCP, client_factory: Callable[[], MiroClient | None]) -> N
         except MiroError as e:
             return e.to_envelope()
 
-    @mcp.tool()
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False))
     async def miro_create_sticky_note(
         board_id: Annotated[str, Field(description="The board's unique ID.")],
         content: Annotated[str, Field(description="Text content of the sticky note.")],
@@ -105,7 +105,7 @@ def register(mcp: FastMCP, client_factory: Callable[[], MiroClient | None]) -> N
         except MiroError as e:
             return e.to_envelope()
 
-    @mcp.tool()
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False))
     async def miro_create_card(
         board_id: Annotated[str, Field(description="The board's unique ID.")],
         title: Annotated[str, Field(description="Card title.")],
@@ -131,7 +131,7 @@ def register(mcp: FastMCP, client_factory: Callable[[], MiroClient | None]) -> N
         except MiroError as e:
             return e.to_envelope()
 
-    @mcp.tool(annotations=ToolAnnotations(idempotentHint=True))
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=True))
     async def miro_update_item(
         board_id: Annotated[str, Field(description="The board's unique ID.")],
         item_id: Annotated[str, Field(description="The item's unique ID.")],
@@ -189,7 +189,7 @@ def register(mcp: FastMCP, client_factory: Callable[[], MiroClient | None]) -> N
         except MiroError as e:
             return e.to_envelope()
 
-    @mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True))
     async def miro_delete_item(
         board_id: Annotated[str, Field(description="The board's unique ID.")],
         item_id: Annotated[

@@ -63,7 +63,7 @@ def register(mcp: FastMCP, client_factory: Callable[[], MiroClient | None]) -> N
         except MiroError as e:
             return e.to_envelope()
 
-    @mcp.tool()
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False))
     async def miro_create_board(
         name: Annotated[str, Field(description="Name for the new board.")],
         description: Annotated[
