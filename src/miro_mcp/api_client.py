@@ -85,6 +85,21 @@ class MiroClient:
     async def get(self, path: str, params: dict | None = None) -> Any:
         return await self._request("GET", path, params=self._clean_params(params))
 
+    async def frame_get(self, path: str, params: dict | None = None) -> Any:
+        """Read metadata on the official origin only, without redirect or retry."""
+        if self._base_url != "https://api.miro.com/v2":
+            raise ValueError
+        try:
+            response = await _get_http_client().get(
+                self._base_url + path, headers=self._headers,
+                params=self._clean_params(params), follow_redirects=False,
+            )
+        except httpx.RequestError:
+            raise ValueError from None
+        if response.status_code != 200:
+            raise ValueError
+        return response.json()
+
     async def post(self, path: str, body: dict | None = None) -> Any:
         return await self._request("POST", path, json_body=_clean_body(body or {}))
 

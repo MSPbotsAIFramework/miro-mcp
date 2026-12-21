@@ -14,6 +14,7 @@ from miro_mcp.config import Settings
 from miro_mcp.server import create_mcp_server
 
 EXPECTED_REQUIRED = {
+    "miro_list_frame_item_types": {"board_id", "frame_id"},
     "miro_get_frame": {"board_id", "item_id"},
     "miro_get_text": {"board_id", "item_id"},
     "miro_get_sticky_note": {"board_id", "item_id"},
@@ -36,6 +37,7 @@ EXPECTED_REQUIRED = {
 }
 
 READ_ONLY_TOOLS = {
+    "miro_list_frame_item_types",
     "miro_get_frame",
     "miro_get_text",
     "miro_get_sticky_note",
@@ -64,7 +66,7 @@ async def test_tools_list_snapshot():
     tools = await mcp.list_tools()
     names = {t.name for t in tools}
     assert names == set(EXPECTED_REQUIRED), f"unexpected tool set: {names}"
-    assert len(names) == 19
+    assert len(names) == 20
 
     by_name = {t.name: t for t in tools}
     for name, expected_required in EXPECTED_REQUIRED.items():

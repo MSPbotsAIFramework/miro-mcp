@@ -138,5 +138,7 @@ def create_mcp_server(settings: Settings) -> FastMCP:
     items.register(mcp, client_factory)
     members.register(mcp, client_factory)
     typed_items.register(mcp, client_factory)
+    from .tools import frame
+    frame.register(mcp, client_factory)
 
     return mcp
