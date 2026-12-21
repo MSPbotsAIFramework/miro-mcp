@@ -90,10 +90,13 @@ class MiroClient:
         if self._base_url != "https://api.miro.com/v2":
             raise ValueError
         try:
-            response = await _get_http_client().get(
-                self._base_url + path, headers=self._headers,
-                params=self._clean_params(params), follow_redirects=False,
-            )
+            async with httpx.AsyncClient(
+                timeout=_TIMEOUT, follow_redirects=False, trust_env=False,
+            ) as isolated:
+                response = await isolated.get(
+                    self._base_url + path, headers=self._headers,
+                    params=self._clean_params(params),
+                )
         except httpx.RequestError:
             raise ValueError from None
         if response.status_code != 200:

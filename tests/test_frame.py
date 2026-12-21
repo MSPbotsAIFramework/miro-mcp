@@ -55,8 +55,25 @@ async def test_redirect_rejected(monkeypatch):
     def handle(r):
         calls.append(r.url.host)
         return httpx.Response(302, headers={"location":"https://example.invalid"})
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handle), follow_redirects=True) as http:
-        monkeypatch.setattr("miro_mcp.api_client._get_http_client", lambda: http)
-        with pytest.raises(ValueError):
-            await MiroClient("mock").frame_get("/boards/a/items/11")
-        assert calls == ["api.miro.com"]
+    original = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(handle), **kw))
+    with pytest.raises(ValueError):
+        await MiroClient("mock").frame_get("/boards/a/items/11")
+    assert calls == ["api.miro.com"]
+
+
+@pytest.mark.asyncio
+async def test_no_shared_cookie(monkeypatch):
+    import httpx
+    original = httpx.AsyncClient
+    seen = []
+    def handle(request):
+        seen.append(request.headers.get("cookie"))
+        return httpx.Response(200, json={}, headers={"Set-Cookie":"mock=sentinel; Path=/"})
+    def new_client(**kwargs):
+        assert kwargs["trust_env"] is False and kwargs["follow_redirects"] is False
+        return original(transport=httpx.MockTransport(handle), **kwargs)
+    monkeypatch.setattr(httpx, "AsyncClient", new_client)
+    for token in ("first", "second"):
+        await MiroClient(token).frame_get("/boards/a/items/11")
+    assert seen == [None, None]
