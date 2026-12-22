@@ -118,24 +118,33 @@ class MiroClient:
         path: str,
         params: dict | None = None,
         json_body: dict | None = None,
+        *,
+        extra_headers: dict[str, str] | None = None,
+        full_url: str | None = None,
+        safe_retry: bool = True,
     ) -> Any:
+        """safe_retry=False (spec-generated writes): retry on 429 only, never on network errors or 5xx."""
         client = _get_http_client()
-        url = f"{self._base_url}{path}"
+        url = full_url or f"{self._base_url}{path}"
+        headers = {**(extra_headers or {}), **self._headers}
 
         last_exc: Exception | None = None
         for attempt in range(_MAX_RETRIES + 1):
             try:
                 resp = await client.request(
-                    method, url, headers=self._headers, params=params, json=json_body
+                    method, url, headers=headers, params=params, json=json_body
                 )
             except httpx.RequestError as e:
                 last_exc = e
-                if attempt < _MAX_RETRIES:
+                if attempt < _MAX_RETRIES and safe_retry:
                     await asyncio.sleep(min(2**attempt, _MAX_BACKOFF_SECONDS))
                     continue
                 raise MiroError(0, f"{e or type(e).__name__} (url={url})") from e
 
-            if resp.status_code in _RETRYABLE_STATUS and attempt < _MAX_RETRIES:
+            if (
+                resp.status_code in (_RETRYABLE_STATUS if safe_retry else {429})
+                and attempt < _MAX_RETRIES
+            ):
                 delay = self._retry_delay(resp, attempt)
                 await asyncio.sleep(delay)
                 continue
@@ -183,3 +192,28 @@ def _clean_body(data: dict[str, Any]) -> dict[str, Any]:
     """Drop None-valued keys from a JSON request body (Miro rejects some
     fields if present with a null value rather than simply omitted)."""
     return {k: v for k, v in data.items() if v is not None}
+
+
+class GeneratedClient:
+    """Adapter for spec-generated tools: returns only the body; spec paths (/v2/..., /v1/...) are
+    rooted at the API host. Writes are retried on 429 only."""
+
+    def __init__(self, client: MiroClient) -> None:
+        self._client = client
+
+    async def request(
+        self, method: str, path: str, *, params=None, json_body=None, headers=None, **_unused: Any
+    ) -> Any:
+        if not path.startswith("/"):
+            raise MiroError(400, "Invalid path")
+        base = self._client._base_url
+        root = base[: -len("/v2")] if base.endswith("/v2") else base
+        return await self._client._request(
+            method,
+            path,
+            params=self._client._clean_params(params),
+            json_body=json_body,
+            extra_headers=headers,
+            full_url=root + path,
+            safe_retry=method == "GET",
+        )
