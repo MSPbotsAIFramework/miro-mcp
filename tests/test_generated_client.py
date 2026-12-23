@@ -46,3 +46,16 @@ def test_read_still_retried_on_5xx(monkeypatch):
     seen = _patch(monkeypatch, [503, 200])
     asyncio.run(GeneratedClient(MiroClient("tok")).request("GET", "/v2/boards"))
     assert len(seen) == 2
+
+
+def test_write_with_non_json_200_is_unknown_but_read_is_unchanged(monkeypatch):
+    async def send(client, request, **kw):
+        return httpx.Response(200, text="<html>login</html>", headers={"content-type": "text/html"}, request=request)
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    c = GeneratedClient(MiroClient("tok"))
+    with pytest.raises(MiroError) as e:
+        asyncio.run(c.request("POST", "/v2/boards", json_body={"name": "x"}))
+    assert e.value.outcome == "unknown" and "not JSON" in e.value.message
+    assert e.value.refused is False
+    assert asyncio.run(c.request("GET", "/v2/boards")) == {"raw_response": "<html>login</html>"}

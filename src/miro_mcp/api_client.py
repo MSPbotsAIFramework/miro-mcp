@@ -200,7 +200,7 @@ class MiroClient:
         return min(2**attempt, _MAX_BACKOFF_SECONDS)
 
     def _write_outcome(self, method: str, path: str, resp: httpx.Response) -> None:
-        """Say so when the result of a write is unclear: 5xx, 408, redirect, or an empty answer other than 204."""
+        """Say so when the result of a write is unclear: 5xx, 408, redirect, an empty answer other than 204, or a 2xx body that is not JSON."""
         st = resp.status_code
         if st == 429:
             raise MiroError(st, self._error_text(resp), "refused")
@@ -210,6 +210,11 @@ class MiroClient:
             raise MiroError(st, f"Miro answered {method} {path} with a redirect (HTTP {st}).", "unknown")
         if st < 300 and st != 204 and not resp.content.strip():
             raise MiroError(st, f"Miro answered {method} {path} with an empty response (HTTP {st}).", "unknown")
+        if st < 300 and resp.content.strip():
+            try:
+                resp.json()
+            except ValueError:
+                raise MiroError(st, f"Miro answered {method} {path} with a response that is not JSON (HTTP {st}).", "unknown") from None
 
     @staticmethod
     def _error_text(resp: httpx.Response) -> str:
