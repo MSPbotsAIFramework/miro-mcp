@@ -325,3 +325,11 @@ def test_old_write_non_json_200_is_unknown_outcome(monkeypatch):
         asyncio.run(MiroClient("tok").post("/boards", {"name": "x"}))
     env = json.loads(e.value.to_envelope())["error"]
     assert "may have been made" in env["message"] and env["retryable"] is False
+
+
+def test_secret_tool_returns_a_long_link_whole(rpc):
+    name = "miro_enterprise_create_board_export_task_export_link"
+    link = "https://example.test/dl?sig=" + "A" * 2500
+    rpc.state["body"] = {"exportLink": link, "status": "SUCCESS"}
+    out = rpc.tool(name, {"org_id": "o", "job_id": "j", "task_id": "t"})
+    assert link in json.dumps(out)
