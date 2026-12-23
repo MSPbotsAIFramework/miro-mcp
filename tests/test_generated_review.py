@@ -317,3 +317,11 @@ def test_group_delete_and_copy_board_are_described_and_annotated_right():
 def test_copy_board_is_an_additive_write():
     ann = G._ann(BY["miro_copy_board"])
     assert BY["miro_copy_board"]["cls"] == "write" and not ann.destructiveHint and not ann.idempotentHint
+
+
+def test_old_write_non_json_200_is_unknown_outcome(monkeypatch):
+    _patch(monkeypatch, [lambda req: httpx.Response(200, text="<html>ok</html>", request=req)])
+    with pytest.raises(MiroError) as e:
+        asyncio.run(MiroClient("tok").post("/boards", {"name": "x"}))
+    env = json.loads(e.value.to_envelope())["error"]
+    assert "may have been made" in env["message"] and env["retryable"] is False

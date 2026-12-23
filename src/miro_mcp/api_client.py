@@ -123,13 +123,13 @@ class MiroClient:
         return response.json()
 
     async def post(self, path: str, body: dict | None = None) -> Any:
-        return await self._request("POST", path, json_body=_clean_body(body or {}))
+        return await self._request("POST", path, json_body=_clean_body(body or {}), strict_json=True)
 
     async def patch(self, path: str, body: dict | None = None) -> Any:
-        return await self._request("PATCH", path, json_body=_clean_body(body or {}))
+        return await self._request("PATCH", path, json_body=_clean_body(body or {}), strict_json=True)
 
     async def delete(self, path: str) -> Any:
-        return await self._request("DELETE", path)
+        return await self._request("DELETE", path, strict_json=True)
 
     async def _request(
         self,
@@ -142,6 +142,7 @@ class MiroClient:
         full_url: str | None = None,
         safe_retry: bool = True,
         write: bool = False,
+        strict_json: bool = False,
     ) -> Any:
         """write=True (spec-generated writes): one attempt, no redirects, never retried (a 429 is reported as not executed).
         safe_retry=False: retry on 429 only, never on network errors or 5xx."""
@@ -182,6 +183,11 @@ class MiroClient:
             if write:
                 self._write_outcome(method, path, resp)
             self._raise_for_status(resp)
+            if strict_json and not write and resp.content.strip():  # a 2xx that is not JSON confirms nothing
+                try:
+                    resp.json()
+                except ValueError:
+                    raise MiroError(resp.status_code, f"Miro answered {method} {path} with a response that is not JSON (HTTP {resp.status_code}).", "unknown") from None
             return self._parse_body(resp)
 
         # Unreachable in practice (loop always returns or raises above), but
