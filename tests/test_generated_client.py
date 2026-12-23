@@ -33,15 +33,13 @@ def test_paths_are_rooted_at_host_and_headers_passed(monkeypatch):
     assert str(seen[1].url) == "https://api.miro.com/v2/boards/b1/items?limit=5"
 
 
-def test_write_not_retried_on_5xx_but_retried_on_429(monkeypatch):
-    seen = _patch(monkeypatch, [503, 200])
-    c = GeneratedClient(MiroClient("tok"))
-    with pytest.raises(MiroError) as e:
-        asyncio.run(c.request("POST", "/v2/boards", json_body={"name": "x"}))
-    assert e.value.status_code == 503 and len(seen) == 1
-    seen = _patch(monkeypatch, [429, 200])
-    assert asyncio.run(c.request("POST", "/v2/boards", json_body={"name": "x"})) == {"ok": True}
-    assert len(seen) == 2
+def test_write_is_sent_once_even_after_429_or_5xx(monkeypatch):
+    for status in (503, 429):
+        seen = _patch(monkeypatch, [status, 200])
+        c = GeneratedClient(MiroClient("tok"))
+        with pytest.raises(MiroError) as e:
+            asyncio.run(c.request("POST", "/v2/boards", json_body={"name": "x"}))
+        assert e.value.status_code == status and len(seen) == 1
 
 
 def test_read_still_retried_on_5xx(monkeypatch):

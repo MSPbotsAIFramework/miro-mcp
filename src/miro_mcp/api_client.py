@@ -46,14 +46,33 @@ def _classify(status_code: int) -> tuple[str, bool]:
     return "invalid_argument", False
 
 
+UNKNOWN_PREFIX = "The change may have been made. Check the record before sending it again."
+REFUSED_PREFIX = "Not executed: nothing was changed. Try again in a little while."
+
+
 class MiroError(Exception):
-    def __init__(self, status_code: int, message: str):
+    def __init__(self, status_code: int, message: str, outcome: str | None = None):
         self.status_code = status_code
+        # For a spec-generated write: "unknown" = it may have run, "refused" = it did not run (429). None otherwise.
+        self.outcome = outcome
+        if outcome == "unknown":
+            message = f"{UNKNOWN_PREFIX} {message}"
+        elif outcome == "refused":
+            message = f"{REFUSED_PREFIX} {message}"
         self.message = message
         super().__init__(f"Miro API error {status_code}: {message}")
 
+    @property
+    def refused(self) -> bool | None:
+        """Read by tools/generated.py: True when the vendor did not run the write, False when it may have."""
+        return None if self.outcome is None else self.outcome == "refused"
+
     def to_envelope(self) -> str:
         code, retryable = _classify(self.status_code)
+        if self.outcome == "unknown":
+            retryable = False
+        elif self.outcome == "refused":
+            retryable = True
         return error_envelope(code, self.message, retryable)
 
 
@@ -122,33 +141,46 @@ class MiroClient:
         extra_headers: dict[str, str] | None = None,
         full_url: str | None = None,
         safe_retry: bool = True,
+        write: bool = False,
     ) -> Any:
-        """safe_retry=False (spec-generated writes): retry on 429 only, never on network errors or 5xx."""
+        """write=True (spec-generated writes): one attempt, no redirects, never retried (a 429 is reported as not executed).
+        safe_retry=False: retry on 429 only, never on network errors or 5xx."""
         client = _get_http_client()
         url = full_url or f"{self._base_url}{path}"
         headers = {**(extra_headers or {}), **self._headers}
 
         last_exc: Exception | None = None
-        for attempt in range(_MAX_RETRIES + 1):
+        retries = 0 if write else _MAX_RETRIES
+        for attempt in range(retries + 1):
             try:
-                resp = await client.request(
-                    method, url, headers=headers, params=params, json=json_body
-                )
+                if write:
+                    resp = await client.request(
+                        method, url, headers=headers, params=params, json=json_body, follow_redirects=False
+                    )
+                else:
+                    resp = await client.request(
+                        method, url, headers=headers, params=params, json=json_body
+                    )
             except httpx.RequestError as e:
                 last_exc = e
+                if write:
+                    raise MiroError(0, f"{e or type(e).__name__}", "unknown") from e
                 if attempt < _MAX_RETRIES and safe_retry:
                     await asyncio.sleep(min(2**attempt, _MAX_BACKOFF_SECONDS))
                     continue
                 raise MiroError(0, f"{e or type(e).__name__} (url={url})") from e
 
             if (
-                resp.status_code in (_RETRYABLE_STATUS if safe_retry else {429})
+                not write
+                and resp.status_code in (_RETRYABLE_STATUS if safe_retry else {429})
                 and attempt < _MAX_RETRIES
             ):
                 delay = self._retry_delay(resp, attempt)
                 await asyncio.sleep(delay)
                 continue
 
+            if write:
+                self._write_outcome(method, path, resp)
             self._raise_for_status(resp)
             return self._parse_body(resp)
 
@@ -166,6 +198,26 @@ class MiroClient:
             except ValueError:
                 pass
         return min(2**attempt, _MAX_BACKOFF_SECONDS)
+
+    def _write_outcome(self, method: str, path: str, resp: httpx.Response) -> None:
+        """Say so when the result of a write is unclear: 5xx, 408, redirect, or an empty answer other than 204."""
+        st = resp.status_code
+        if st == 429:
+            raise MiroError(st, self._error_text(resp), "refused")
+        if st >= 500 or st in (408, 425):
+            raise MiroError(st, self._error_text(resp), "unknown")
+        if 300 <= st < 400:
+            raise MiroError(st, f"Miro answered {method} {path} with a redirect (HTTP {st}).", "unknown")
+        if st < 300 and st != 204 and not resp.content.strip():
+            raise MiroError(st, f"Miro answered {method} {path} with an empty response (HTTP {st}).", "unknown")
+
+    @staticmethod
+    def _error_text(resp: httpx.Response) -> str:
+        try:
+            detail = resp.json()
+            return (detail.get("message") or str(detail)) if isinstance(detail, dict) else str(detail)
+        except Exception:
+            return resp.text
 
     def _parse_body(self, resp: httpx.Response) -> Any:
         if not resp.content:
@@ -196,16 +248,19 @@ def _clean_body(data: dict[str, Any]) -> dict[str, Any]:
 
 class GeneratedClient:
     """Adapter for spec-generated tools: returns only the body; spec paths (/v2/..., /v1/...) are
-    rooted at the API host. Writes are retried on 429 only."""
+    rooted at the API host. A write is sent once: no retry (a 429 included), no redirect."""
 
     def __init__(self, client: MiroClient) -> None:
         self._client = client
+        self.default_limit: int | None = None  # page size for a read that was given none
 
     async def request(
         self, method: str, path: str, *, params=None, json_body=None, headers=None, **_unused: Any
     ) -> Any:
         if not path.startswith("/"):
             raise MiroError(400, "Invalid path")
+        if self.default_limit and method == "GET" and "limit" not in (params or {}):
+            params = {**(params or {}), "limit": self.default_limit}
         base = self._client._base_url
         root = base[: -len("/v2")] if base.endswith("/v2") else base
         return await self._client._request(
@@ -216,4 +271,5 @@ class GeneratedClient:
             extra_headers=headers,
             full_url=root + path,
             safe_retry=method == "GET",
+            write=method != "GET",
         )

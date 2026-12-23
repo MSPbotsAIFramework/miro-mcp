@@ -149,6 +149,8 @@ def create_mcp_server(settings: Settings, check_grant=None) -> FastMCP:
         return None if client is None else GeneratedClient(client)
 
     # Spec-generated tools: every one is default-off and only registered when check_grant is supplied.
-    generated.register(mcp, generated_factory, check_grant=check_grant)
+    from .tools.generated_review import guard, shape
+
+    generated.register(mcp, generated_factory, check_grant=check_grant, guard=guard, shape=shape)
 
     return mcp
