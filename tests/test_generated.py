@@ -4,7 +4,7 @@ Checks method, URL path, query params, request body, grant gating, _meta/annotat
 response trimming and the error envelope. No network, no credentials.
 """
 import json
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import httpx
 import pytest
@@ -94,8 +94,11 @@ def _no_sleep(monkeypatch):
 
 FACTORY = (lambda: GeneratedClient(MiroClient('t')))
 EXTRA = []  # auth/token calls a vendor client makes before each request
-EXPECT = (lambda p: p)
-BY = {o["name"]: o for o in OPS}
+from miro_mcp.api_client import SCIM_SEGMENTS
+from miro_mcp.tools.generated import NEVER_SERVED
+
+EXPECT = (lambda p: unquote("/api/v1/scim" + p if p.split("/")[1] in SCIM_SEGMENTS else p))
+BY = {o["name"]: o for o in OPS if o["name"] not in NEVER_SERVED}
 
 
 def _val(p):
@@ -271,8 +274,9 @@ async def test_network_error_returns_envelope(monkeypatch, exc_cls):
 async def test_registry_complete_and_unique():
     app = _app()
     names = await _names(app)
-    assert len(OPS) == len(BY)
-    assert set(BY) <= set(names)
+    assert len(OPS) == len(BY) + len(NEVER_SERVED)
+    assert set(BY) == set(names)
+    assert not NEVER_SERVED & set(names)
 
 
 def test_slim_caps():

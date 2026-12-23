@@ -17,7 +17,7 @@ from miro_mcp.tools.generated_ops import OPS
 
 HEADERS = {"X-Miro-Access-Token": "t"}
 OPEN = {explicit.HEADER: "1"}
-BY = {o["name"]: o for o in OPS}
+BY = {o["name"]: o for o in OPS if o["name"] not in G.NEVER_SERVED}
 READS = [o for o in OPS if o["cls"] == "read"]
 DELETES = [o for o in OPS if o["method"] == "DELETE"]
 
@@ -55,12 +55,13 @@ def rpc(monkeypatch):
         yield call
 
 
-def test_only_plain_reads_are_registered(rpc):
+def test_every_class_is_registered_behind_the_header(rpc):
     plain = {t["name"] for t in rpc("tools/list")["tools"]}
     opened = {t["name"] for t in rpc("tools/list", headers=OPEN)["tools"]}
-    assert opened - plain == {o["name"] for o in READS}
+    assert opened - plain == set(BY)
+    assert not G.NEVER_SERVED & opened
+    assert {o["cls"] for o in OPS} == {"read", "restricted_read", "write", "high_risk"}
     assert all(o["method"] == "GET" for o in READS)
-    assert not any(o["cls"] in ("write", "high_risk", "restricted_read") and o["name"] in opened for o in OPS)
 
 
 def test_new_tools_are_hidden_and_refused_without_the_header(rpc):
@@ -72,9 +73,10 @@ def test_new_tools_are_hidden_and_refused_without_the_header(rpc):
 
 def test_every_registered_tool_is_marked_and_untested(rpc):
     for t in rpc("tools/list", headers=OPEN)["tools"]:
-        if t["name"] in BY and BY[t["name"]]["cls"] == "read":
+        if t["name"] in BY:
             assert t["_meta"]["requiresExplicitGrant"] is True
             assert "[not yet tested with a live account]" in t["description"]
+            assert t["annotations"]["readOnlyHint"] is (BY[t["name"]]["cls"] in ("read", "restricted_read"))
 
 
 def test_no_confirm_parameter_and_clean_descriptions():
@@ -106,7 +108,7 @@ DROPPED = [
     "secret", "price", "cost", "margin", "revenue", "budget", "hourlyRate", "commentCount", "ticket_count",
 ]
 KEPT = ["id", "type", "title", "content", "name", "description", "shape", "createdAt", "modifiedBy", "costCentre", "cost_center",
-        "currency", "taxRate", "exchangeRate", "position", "geometry", "style", "parent", "cursor", "total", "size", "limit",
+        "currency", "taxRate", "exchangeRate", "position", "geometry", "style", "parent", "cursor", "size", "limit",
         "offset", "context", "teamAccess", "inviteToAccountAndBoardLinksAccess", "account"]
 
 
@@ -137,7 +139,7 @@ def test_reads_offer_no_withheld_parameter():
     pat = re.compile(R.DROP_PATTERN, re.IGNORECASE)
     for o in READS:
         for p in o["params"]:
-            assert not pat.search(p["py"]) or p["py"] in ("cursor",), (o["name"], p["py"])
+            assert not pat.search(p["py"]) or p["py"] in ("cursor", "uri"), (o["name"], p["py"])
 
 
 def test_default_page_size_is_sent_and_cursor_hint_given(rpc):
@@ -279,8 +281,39 @@ def test_write_tools_report_through_the_envelope(monkeypatch):
         return json.loads(content[0].text)["error"]
 
     e = asyncio.run(run(503))
-    assert "may have been made" in e["message"] and e["retryable"] is False
+    assert "may already have been carried out" in e["message"] and e["retryable"] is False
     e = asyncio.run(run(429))
-    assert "Not executed" in e["message"] and e["retryable"] is True
+    assert "Not carried out" in e["message"] and e["retryable"] is True
     e = asyncio.run(run(400))
     assert "boom" in e["message"] and e["retryable"] is False
+
+
+def test_secret_tool_returns_its_link_in_plain_text_and_others_withhold_it(rpc):
+    name = "miro_enterprise_create_board_export_task_export_link"
+    assert name in G.SECRET_TOOLS and BY[name]["cls"] == "high_risk"
+    rpc.state["body"] = {"exportLink": "https://example.test/dl?token=abc123", "status": "SUCCESS"}
+    out = json.dumps(rpc.tool(name, {"org_id": "o", "job_id": "j", "task_id": "t"}))
+    assert "abc123" in out
+    job = next(o for o in OPS if o["name"].startswith("miro_enterprise_") and "export_job" in o["name"] and o["method"] == "GET")
+    args = {p["py"]: "x" for p in job["params"] if p["req"]}
+    rpc.state["body"] = {"id": "j", "exportLink": "https://example.test/dl?token=abc123", "link": "https://example.test/dl?token=abc123"}
+    assert "abc123" not in json.dumps(rpc.tool(job["name"], args))
+
+
+def test_totals_photos_and_links_are_withheld_and_scim_list_sends_no_limit(rpc):
+    rpc.state["body"] = {"total": 5, "totalResults": 5, "Resources": [{"id": "1", "photos": [{"value": "https://i/x.png"}],
+                                                                       "meta": {"location": "https://miro.com/u/1"}}]}
+    out = json.dumps(rpc.tool("miro_scim_list_users"))
+    assert "total" not in out and "photos" not in out and "location" not in out
+    assert "limit" not in str(rpc.sent[-1].url) and "count=50" in str(rpc.sent[-1].url)
+
+
+def test_group_delete_and_copy_board_are_described_and_annotated_right():
+    assert "group itself" in BY["miro_enterprise_delete_group"]["summary"]
+    assert "Removes the link only" not in BY["miro_enterprise_delete_group"]["summary"]
+    assert "new board" in BY["miro_copy_board"]["summary"]
+
+
+def test_copy_board_is_an_additive_write():
+    ann = G._ann(BY["miro_copy_board"])
+    assert BY["miro_copy_board"]["cls"] == "write" and not ann.destructiveHint and not ann.idempotentHint

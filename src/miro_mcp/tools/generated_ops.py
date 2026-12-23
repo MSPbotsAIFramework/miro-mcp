@@ -5672,6 +5672,9 @@ OPS += [{'name': 'miro_exp_enterprise_get_ai_interaction_logs',
   'body': {'kind': 'json', 'req': True, 'desc': 'JSON object with fields: x, y (* = required)', 'ct': 'application/json'},
   'oid': 'move-code-widget-item'}]
 
-from .generated_review import DROP_PATTERN, UNTESTED, apply as _apply_review  # noqa: E402
+from .generated_review import DROP_PATTERN, UNTESTED, SECRET_TOOLS, EFFECTS, ADDITIVE, NOT_IDEMPOTENT, apply as _apply_review  # noqa: E402
+from .generated_scim import OPS as _SCIM_OPS  # noqa: E402
+
+OPS.extend(_SCIM_OPS)
 
 _apply_review(OPS)

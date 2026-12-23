@@ -246,6 +246,10 @@ def _clean_body(data: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in data.items() if v is not None}
 
 
+SCIM_ROOT = "https://miro.com/api/v1/scim"
+SCIM_SEGMENTS = frozenset(("Users", "Groups", "ServiceProviderConfig", "ResourceTypes", "Schemas"))
+
+
 class GeneratedClient:
     """Adapter for spec-generated tools: returns only the body; spec paths (/v2/..., /v1/...) are
     rooted at the API host. A write is sent once: no retry (a 429 included), no redirect."""
@@ -253,6 +257,7 @@ class GeneratedClient:
     def __init__(self, client: MiroClient) -> None:
         self._client = client
         self.default_limit: int | None = None  # page size for a read that was given none
+        self.default_count: int | None = None  # same, for SCIM lists
 
     async def request(
         self, method: str, path: str, *, params=None, json_body=None, headers=None, **_unused: Any
@@ -261,8 +266,12 @@ class GeneratedClient:
             raise MiroError(400, "Invalid path")
         if self.default_limit and method == "GET" and "limit" not in (params or {}):
             params = {**(params or {}), "limit": self.default_limit}
+        if self.default_count and method == "GET" and "count" not in (params or {}):
+            params = {**(params or {}), "count": self.default_count}
         base = self._client._base_url
         root = base[: -len("/v2")] if base.endswith("/v2") else base
+        if path.split("/")[1] in SCIM_SEGMENTS:  # SCIM lives under its own root, not under the REST API root
+            root = SCIM_ROOT if base == "https://api.miro.com/v2" else base + "/scim"
         return await self._client._request(
             method,
             path,
